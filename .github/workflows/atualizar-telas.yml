@@ -1,0 +1,53 @@
+name: Atualizar telas do Roku
+
+# Roda sozinho a cada 30 minutos (clima, balsas, trânsito e praias).
+# Em repositório público, o GitHub Actions e o GitHub Pages são gratuitos.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}   # botão "Run workflow" para testar na mão
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: telas-roku
+  cancel-in-progress: false
+
+jobs:
+  gerar-e-publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - name: Baixar o repositório (com as últimas imagens boas)
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar fonte e bibliotecas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-dejavu-core
+          pip install --quiet Pillow pypdf
+
+      - name: Gerar as 4 telas (fonte que falhar mantém a imagem anterior)
+        run: python gerar_telas.py
+
+      - name: Preparar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Empacotar a pasta public/
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Publicar nos endereços fixos
+        id: publicar
+        uses: actions/deploy-pages@v4
