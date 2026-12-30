@@ -229,47 +229,50 @@ TRECHOS = [
 ]
 
 
-def gerar_transito():
-    linhas = texto_da_pagina("https://ccm.artesp.sp.gov.br/rodovias/trafego")
-    resultados = []
-    for codigo, nome, sentido, rotulo in TRECHOS:
-        status = None
-        for i, linha in enumerate(linhas):
-            if linha.upper() == codigo and i + 1 < len(linhas):
-                cabecalho = linhas[i + 1]
-                if nome.lower() in cabecalho.lower() and sentido in cabecalho.upper():
-                    # procura o status nas próximas linhas do bloco
-                    for j in range(i + 2, min(i + 10, len(linhas))):
-                        l = linhas[j]
-                        if re.match(r"(?i)tráfego normal", l):
-                            status = ("Tráfego normal", VERDE)
-                            break
-                        m = re.match(r"(?i)(lento|congestionado)\s+(KM .+)", l)
-                        if m:
-                            cor = LARANJA if m.group(1).lower() == "lento" else VERMELHO
-                            status = (f"{m.group(1).capitalize()} {m.group(2).replace(',000','').replace('KM','km')}", cor)
-                            break
-                        if linhas[j].upper().startswith("SP "):
-                            break
-                    break
-        resultados.append((rotulo, status))
-    if all(s is None for _, s in resultados):
-        raise RuntimeError("nenhum trecho encontrado no painel CCM da ARTESP")
 
-    im, dr = nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
-    y = 138
-    for rotulo, status in resultados:
-        dr.rounded_rectangle([40, y, 1240, y + 66], radius=14, fill=BRANCO)
-        dr.text((65, y + 12), rotulo, font=fonte(34), fill=(0, 40, 80))
-        if status:
-            texto, cor = status
-            dr.text((640, y + 12), texto, font=fonte(34), fill=cor)
-        else:
-            dr.text((640, y + 12), "sem informação", font=fonte(34), fill=LARANJA)
-        y += 76
-    rodape(dr, f"Atualizado em {agora().strftime('%d/%m/%Y às %Hh%M')} • Fonte: ARTESP/Ecovias • 0800 019 7878 • confirme antes de sair")
-    salvar(im, "transito.jpg")
-    return True
+def gerar_transito():
+    """API pública ARTESP/CCM. Sem ocorrência != trânsito livre."""
+    url=("https://ccm.artesp.sp.gov.br/rodovias/api/ocorrencias/"
+         "?filtro_rodovia=sp-150,sp-160,sp-098,sp-055"
+         "&include=congestionamentos,interdicoes,atualizacoes&limit=100")
+    try:
+        dados=json.loads(baixar(url))
+    except Exception as e:
+        # Tela honesta e datada: fonte falhou, nenhum número inventado.
+        im,dr=nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
+        dr.text((40,200),"Fonte indisponível no momento.",font=fonte(52),fill=BRANCO)
+        dr.text((40,290),"Confira antes de sair: ARTESP 0800 019 7878",font=fonte(40),fill=AZUL_CLARO)
+        dr.text((40,370),"Anchieta • Imigrantes • Bertioga",font=fonte(40),fill=BRANCO)
+        rodape(dr,f"Fonte: ARTESP/CCM • tentado em {agora().strftime('%d/%m/%Y às %Hh%M')}")
+        salvar(im,"transito.jpg"); print(f"transito fonte falhou: {e}"); return True
+    itens=dados.get("results",dados) if isinstance(dados,dict) else dados
+    if not isinstance(itens,list): itens=[]
+    # só ativas quando o campo existir (sem presumir filtro_finalizada)
+    ativas=[]
+    for it in itens:
+        if not isinstance(it,dict): continue
+        st=str(it.get("status") or it.get("situacao") or "").lower()
+        if st and any(x in st for x in ("finaliz","encerr","conclu")): continue
+        ativas.append(it)
+    im,dr=nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
+    if not ativas:
+        dr.text((40,190),"Sem ocorrência/interdição",font=fonte(54),fill=BRANCO)
+        dr.text((40,265),"registrada na ARTESP agora.",font=fonte(54),fill=BRANCO)
+        dr.text((40,370),"Isso não garante trânsito livre.",font=fonte(40),fill=(255,220,0))
+        dr.text((40,440),"Confira antes de sair.",font=fonte(40),fill=AZUL_CLARO)
+    else:
+        y=138
+        for it in ativas[:6]:
+            rod=str(it.get("rodovia") or it.get("rodovia_nome") or "Rodovia")
+            km=it.get("km_inicial") or it.get("km") or ""
+            sentido=str(it.get("sentido") or "")
+            causa=str(it.get("subclasse") or it.get("tipo") or it.get("descricao") or "ocorrência")
+            dr.rounded_rectangle([40,y,1240,y+66],radius=14,fill=BRANCO)
+            dr.text((65,y+12),f"{rod} {('km '+str(km)) if km else ''} {sentido}"[:38],font=fonte(32),fill=(0,40,80))
+            dr.text((760,y+12),causa[:24],font=fonte(32),fill=LARANJA)
+            y+=76
+    rodape(dr,f"Fonte: ARTESP/CCM • lido em {agora().strftime('%d/%m/%Y às %Hh%M')} • confirme antes de sair")
+    salvar(im,"transito.jpg"); return True
 
 
 # ---------------------------------------------------------------- praias
