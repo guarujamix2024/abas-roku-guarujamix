@@ -4,12 +4,13 @@
 Gera 4 imagens JPG 1280x720 em public/:
   clima.jpg    - Open-Meteo (Guarujá)
   balsas.jpg   - AcquaVias (tempos de espera Ferry Boat)
-  transito.jpg - Painel CCM da ARTESP (Anchieta/Imigrantes/Bertioga)
+  transito.jpg - TomTom Traffic Incidents (Anchieta/Imigrantes/Bertioga)
   praias.jpg   - Boletim semanal de balneabilidade da CETESB
 
 Regra de ouro: se uma fonte falhar, a última imagem boa é mantida
 (com a hora antiga impressa). Número nenhum é inventado.
-Sem senhas, sem chaves, sem dados pessoais.
+A chave TomTom vem só do segredo TOMTOM_KEY (GitHub Actions);
+nunca fica no código, nunca é impressa. Sem dados pessoais.
 """
 import datetime
 import html
@@ -18,6 +19,8 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -219,60 +222,170 @@ def gerar_balsas():
 
 
 # ---------------------------------------------------------------- trânsito
-TRECHOS = [
-    ("SP 150", "Anchieta", "NORTE", "Anchieta → Capital"),
-    ("SP 150", "Anchieta", "SUL", "Anchieta → Litoral"),
-    ("SP 160", "Imigrantes", "NORTE", "Imigrantes → Capital"),
-    ("SP 160", "Imigrantes", "SUL", "Imigrantes → Litoral"),
-    ("SP 055", "Cônego Domênico Rangoni", "LESTE", "Cônego Rangoni → Guarujá"),
-    ("SP 055", "Dr. Manoel Hyppolito Do Rego", "LESTE", "Rio-Santos → Bertioga"),
-]
+# TomTom Traffic Incident Details (Orbis v2). 1 chamada por leitura.
+# Cota gratuita pesquisada em 30/12/2026: 2.500 pedidos/mês desta API;
+# robô a cada 30 min = ~1.488/mês. ATENÇÃO: se o schedule interno do
+# GitHub E o despertador Cloudflare dispararem os dois, dobra e estoura
+# a cota (HTTP 429). Deixar um só disparando.
+# Chave: segredo TOMTOM_KEY do GitHub Actions, enviada no cabeçalho
+# TomTom-Api-Key (nunca na URL, nunca impressa no log).
+TOMTOM_BBOX = "-46.75,-24.05,-46.05,-23.45"  # minLon,minLat,maxLon,maxLat
+# caixa cobre Anchieta, Imigrantes, Cônego Rangoni, Rio-Santos e
+# Mogi-Bertioga (~4.700 km², abaixo do limite de 10.000 km² da API)
 
+RODOVIAS_ALVO = {
+    "SP150": "Anchieta SP-150",
+    "SP160": "Imigrantes SP-160",
+    "SP098": "Mogi-Bertioga SP-098",
+    "SP055": "SP-055",
+}
+PALAVRAS_ALVO = ("anchieta", "imigrantes", "bertioga", "rangoni",
+                 "rio-santos", "rio santos", "mogi-bertioga")
+CATEGORIAS_PT = {
+    "jam": "congestionamento",
+    "accident": "acidente",
+    "roadClosed": "via interditada",
+    "laneClosed": "faixa interditada",
+    "roadWorks": "obras",
+    "brokenDownVehicle": "veículo quebrado",
+    "flooding": "alagamento",
+    "fog": "neblina",
+    "rain": "chuva",
+    "wind": "vento forte",
+    "ice": "pista escorregadia",
+    "dangerousConditions": "condição perigosa",
+    "unknown": "ocorrência",
+}
+PESO_MAGNITUDE = {"undefined": 4, "major": 3, "moderate": 2, "minor": 1, "unknown": 0}
+
+
+def _tela_transito_aviso(linhas, rodape_texto):
+    """Tela honesta e datada. Nenhum número inventado."""
+    im, dr = nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
+    y = 200
+    for texto, tamanho, cor in linhas:
+        dr.text((40, y), texto, font=fonte(tamanho), fill=cor)
+        y += tamanho + 28
+    rodape(dr, rodape_texto)
+    salvar(im, "transito.jpg")
+    return True
+
+
+def _rodovia_do_incidente(props):
+    """Nome da rodovia alvo, ou None se o incidente não é do corredor."""
+    for numero in props.get("roadNumbers") or []:
+        chave = re.sub(r"[^A-Z0-9]", "", str(numero).upper())
+        if chave in RODOVIAS_ALVO:
+            return RODOVIAS_ALVO[chave]
+    texto = " ".join(str(props.get(c) or "") for c in ("from", "to")).lower()
+    for palavra in PALAVRAS_ALVO:
+        if palavra in texto:
+            return palavra.title()
+    return None
 
 
 def gerar_transito():
-    """API pública ARTESP/CCM. Sem ocorrência != trânsito livre."""
-    url=("https://ccm.artesp.sp.gov.br/rodovias/api/ocorrencias/"
-         "?filtro_rodovia=sp-150,sp-160,sp-098,sp-055"
-         "&include=congestionamentos,interdicoes,atualizacoes&limit=100")
+    """TomTom: sem incidente registrado != trânsito livre."""
+    agora_txt = agora().strftime("%d/%m/%Y às %Hh%M")
+    chave = os.environ.get("TOMTOM_KEY", "").strip()
+    if not chave:
+        print("transito: segredo TOMTOM_KEY ausente (tela honesta gerada)")
+        return _tela_transito_aviso(
+            [("Trânsito ainda não configurado.", 52, BRANCO),
+             ("Anchieta • Imigrantes • Bertioga", 40, AZUL_CLARO),
+             ("Confira antes de sair.", 40, BRANCO)],
+            f"Fonte: © TomTom • tentado em {agora_txt}")
+    params = urllib.parse.urlencode({
+        "apiVersion": "2",
+        "bbox": TOMTOM_BBOX,
+        "timeValidity": "present",
+    })
+    url = f"https://api.tomtom.com/maps/orbis/traffic/incidents/details?{params}"
+    cabecalhos = dict(UA)
+    cabecalhos.update({
+        "TomTom-Api-Key": chave,
+        "TomTom-Api-Version": "2",
+        "Attributes": ("incidents(properties(iconCategory,magnitudeOfDelay,"
+                       "from,to,lengthInMeters,delayInSeconds,roadNumbers,"
+                       "events(description,iconCategory)))"),
+        "Accept": "application/json",
+        "Accept-Language": "pt-PT",
+    })
     try:
-        dados=json.loads(baixar(url))
+        req = urllib.request.Request(url, headers=cabecalhos)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            dados = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        # só o código vai pro log; chave e URL com chave nunca aparecem
+        print(f"transito: TomTom respondeu HTTP {e.code}")
+        if e.code in (401, 403):
+            linhas = [("Chave do trânsito recusada.", 52, BRANCO),
+                      ("Confira a chave no GitHub.", 40, AZUL_CLARO)]
+        elif e.code == 429:
+            linhas = [("Limite gratuito do trânsito", 52, BRANCO),
+                      ("atingido por agora.", 52, BRANCO),
+                      ("Confira antes de sair.", 40, AZUL_CLARO)]
+        else:
+            linhas = [("Fonte indisponível no momento.", 52, BRANCO),
+                      ("Confira antes de sair.", 40, AZUL_CLARO)]
+        linhas.append(("Anchieta • Imigrantes • Bertioga", 40, BRANCO))
+        return _tela_transito_aviso(
+            linhas, f"Fonte: © TomTom • tentado em {agora_txt}")
     except Exception as e:
-        # Tela honesta e datada: fonte falhou, nenhum número inventado.
-        im,dr=nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
-        dr.text((40,200),"Fonte indisponível no momento.",font=fonte(52),fill=BRANCO)
-        dr.text((40,290),"Confira antes de sair: ARTESP 0800 019 7878",font=fonte(40),fill=AZUL_CLARO)
-        dr.text((40,370),"Anchieta • Imigrantes • Bertioga",font=fonte(40),fill=BRANCO)
-        rodape(dr,f"Fonte: ARTESP/CCM • tentado em {agora().strftime('%d/%m/%Y às %Hh%M')}")
-        salvar(im,"transito.jpg"); print(f"transito fonte falhou: {e}"); return True
-    itens=dados.get("results",dados) if isinstance(dados,dict) else dados
-    if not isinstance(itens,list): itens=[]
-    # só ativas quando o campo existir (sem presumir filtro_finalizada)
-    ativas=[]
-    for it in itens:
-        if not isinstance(it,dict): continue
-        st=str(it.get("status") or it.get("situacao") or "").lower()
-        if st and any(x in st for x in ("finaliz","encerr","conclu")): continue
-        ativas.append(it)
-    im,dr=nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
-    if not ativas:
-        dr.text((40,190),"Sem ocorrência/interdição",font=fonte(54),fill=BRANCO)
-        dr.text((40,265),"registrada na ARTESP agora.",font=fonte(54),fill=BRANCO)
-        dr.text((40,370),"Isso não garante trânsito livre.",font=fonte(40),fill=(255,220,0))
-        dr.text((40,440),"Confira antes de sair.",font=fonte(40),fill=AZUL_CLARO)
-    else:
-        y=138
-        for it in ativas[:6]:
-            rod=str(it.get("rodovia") or it.get("rodovia_nome") or "Rodovia")
-            km=it.get("km_inicial") or it.get("km") or ""
-            sentido=str(it.get("sentido") or "")
-            causa=str(it.get("subclasse") or it.get("tipo") or it.get("descricao") or "ocorrência")
-            dr.rounded_rectangle([40,y,1240,y+66],radius=14,fill=BRANCO)
-            dr.text((65,y+12),f"{rod} {('km '+str(km)) if km else ''} {sentido}"[:38],font=fonte(32),fill=(0,40,80))
-            dr.text((760,y+12),causa[:24],font=fonte(32),fill=LARANJA)
-            y+=76
-    rodape(dr,f"Fonte: ARTESP/CCM • lido em {agora().strftime('%d/%m/%Y às %Hh%M')} • confirme antes de sair")
-    salvar(im,"transito.jpg"); return True
+        print(f"transito: falha de leitura ({type(e).__name__})")
+        return _tela_transito_aviso(
+            [("Fonte indisponível no momento.", 52, BRANCO),
+             ("Confira antes de sair.", 40, AZUL_CLARO),
+             ("Anchieta • Imigrantes • Bertioga", 40, BRANCO)],
+            f"Fonte: © TomTom • tentado em {agora_txt}")
+
+    incidentes = []
+    for item in dados.get("incidents") or []:
+        props = (item or {}).get("properties") or {}
+        rodovia = _rodovia_do_incidente(props)
+        if rodovia:
+            incidentes.append((rodovia, props))
+    incidentes.sort(
+        key=lambda rp: (PESO_MAGNITUDE.get(rp[1].get("magnitudeOfDelay"), 0),
+                        rp[1].get("delayInSeconds") or 0,
+                        rp[1].get("lengthInMeters") or 0),
+        reverse=True)
+
+    if not incidentes:
+        return _tela_transito_aviso(
+            [("Sem incidente registrado", 54, BRANCO),
+             ("na TomTom agora.", 54, BRANCO),
+             ("Isso não garante trânsito livre.", 40, (255, 220, 0)),
+             ("Confira antes de sair.", 40, AZUL_CLARO)],
+            f"Fonte: © TomTom • lido em {agora_txt} • confirme antes de sair")
+
+    im, dr = nova_tela("TRÂNSITO ANCHIETA / IMIGRANTES")
+    y = 132
+    for rodovia, props in incidentes[:6]:
+        categoria = CATEGORIAS_PT.get(props.get("iconCategory"), "ocorrência")
+        detalhes = []
+        metros = props.get("lengthInMeters") or 0
+        if metros >= 100:
+            detalhes.append(f"{metros / 1000:.1f}".replace(".", ",") + " km")
+        atraso = props.get("delayInSeconds") or 0
+        if atraso >= 60:
+            detalhes.append(f"atraso {round(atraso / 60)} min")
+        trecho = " → ".join(t for t in (props.get("from"), props.get("to")) if t)
+        cor = VERMELHO if PESO_MAGNITUDE.get(props.get("magnitudeOfDelay"), 0) >= 3 else LARANJA
+        dr.rounded_rectangle([40, y, 1240, y + 68], radius=14, fill=BRANCO)
+        dr.text((65, y + 6), f"{rodovia} • {categoria}"[:44],
+                font=fonte(33), fill=(0, 40, 80))
+        if detalhes:
+            texto_det = " • ".join(detalhes)
+            largura = dr.textbbox((0, 0), texto_det, font=fonte(30))[2]
+            dr.text((1215 - largura, y + 6), texto_det,
+                    font=fonte(30), fill=cor)
+        if trecho:
+            dr.text((65, y + 42), trecho[:72], font=fonte(24), fill=(0, 90, 160))
+        y += 77
+    rodape(dr, f"Fonte: © TomTom • lido em {agora_txt} • confirme antes de sair")
+    salvar(im, "transito.jpg")
+    return True
 
 
 # ---------------------------------------------------------------- praias
@@ -356,7 +469,7 @@ def gerar_praias():
 GERADORES = [
     ("clima.jpg", "CLIMA DO GUARUJÁ", "Open-Meteo", gerar_clima),
     ("balsas.jpg", "BALSAS FERRY BOAT", "AcquaVias", gerar_balsas),
-    ("transito.jpg", "TRÂNSITO ANCHIETA / IMIGRANTES", "ARTESP/Ecovias", gerar_transito),
+    ("transito.jpg", "TRÂNSITO ANCHIETA / IMIGRANTES", "© TomTom", gerar_transito),
     ("praias.jpg", "PRAIAS DO GUARUJÁ", "CETESB", gerar_praias),
 ]
 
