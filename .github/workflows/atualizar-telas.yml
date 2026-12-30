@@ -1,11 +1,9 @@
 name: Atualizar telas do Roku
 
-# Roda sozinho a cada 30 minutos (clima, balsas, trânsito e praias).
-# Em repositório público, o GitHub Actions e o GitHub Pages são gratuitos.
+# Disparado pelo Cloudflare (sem schedule interno do GitHub, para nao duplicar a cota do TomTom).
+# Em repositorio publico, o GitHub Actions e o GitHub Pages sao gratuitos.
 on:
-  schedule:
-    - cron: "*/30 * * * *"
-  workflow_dispatch: {}   # botão "Run workflow" para testar na mão
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ jobs:
       name: github-pages
       url: ${{ steps.publicar.outputs.page_url }}
     steps:
-      - name: Baixar o repositório (com as últimas imagens boas)
+      - name: Baixar o repositorio (com as ultimas imagens boas)
         uses: actions/checkout@v4
 
       - name: Preparar Python
@@ -37,7 +35,9 @@ jobs:
           sudo apt-get install -y -qq fonts-dejavu-core
           pip install --quiet Pillow pypdf
 
-      - name: Gerar as 4 telas (fonte que falhar mantém a imagem anterior)
+      - name: Gerar as 4 telas (fonte que falhar mantem a imagem anterior)
+        env:
+          TOMTOM_KEY: ${{ secrets.GUARU }}
         run: python gerar_telas.py
 
       - name: Preparar GitHub Pages
@@ -48,6 +48,6 @@ jobs:
         with:
           path: public
 
-      - name: Publicar nos endereços fixos
+      - name: Publicar nos enderecos fixos
         id: publicar
         uses: actions/deploy-pages@v4
