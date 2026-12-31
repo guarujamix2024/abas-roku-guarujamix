@@ -183,7 +183,11 @@ def gerar_balsas():
 
     vc = pegar("SANTOS", "VICENTE DE CARVALHO")   # A=Santos, B=Vicente de Carvalho
     bert = pegar("BERTIOGA", "GUARUJÁ")            # A=Bertioga, B=Guarujá
-    if not vc and not bert:
+    ferry = None
+    for chave, d in travessias.items():            # Ferry Boat Santos <-> Guarujá
+        if chave == "SANTOS->GUARUJÁ":
+            ferry = d
+    if not vc and not bert and not ferry:
         raise RuntimeError("travessias do Guarujá não encontradas na fonte da AcquaVias")
 
     def minutos(d, campo):
@@ -196,26 +200,27 @@ def gerar_balsas():
         return VERDE if m <= 20 else (LARANJA if m <= 40 else VERMELHO)
 
     im, dr = nova_tela("BALSAS FERRY BOAT")
-    y = 145
+    y = 130
     blocos = [
+        ("Ferry Boat Santos ↔ Guarujá", ferry, "Guarujá", "Santos"),
         ("Vicente de Carvalho ↔ Santos", vc, "Vicente de Carvalho", "Santos"),
         ("Guarujá ↔ Bertioga", bert, "Guarujá", "Bertioga"),
     ]
     for titulo, d, nome_b, nome_a in blocos:
-        dr.rounded_rectangle([40, y, 1240, y + 185], radius=20, fill=BRANCO)
-        dr.text((70, y + 18), titulo, font=fonte(42), fill=(0, 40, 80))
+        dr.rounded_rectangle([40, y, 1240, y + 150], radius=20, fill=BRANCO)
+        dr.text((70, y + 14), titulo, font=fonte(38), fill=(0, 40, 80))
         if d:
             espera_b = minutos(d, "EsperaPontoB")  # saindo do Guarujá/Vicente
             espera_a = minutos(d, "EsperaPontoA")  # saindo de Santos/Bertioga
             if espera_b is not None:
-                dr.text((70, y + 78), f"Espera de {espera_b} min", font=fonte(62), fill=cor(espera_b))
-                dr.text((70, y + 148), f"saindo de {nome_b}", font=fonte(28), fill=(0, 90, 160))
+                dr.text((70, y + 62), f"Espera de {espera_b} min", font=fonte(52), fill=cor(espera_b))
+                dr.text((70, y + 118), f"saindo de {nome_b}", font=fonte(26), fill=(0, 90, 160))
             if espera_a is not None:
-                dr.text((700, y + 92), f"{espera_a} min", font=fonte(48), fill=cor(espera_a))
-                dr.text((700, y + 148), f"saindo de {nome_a}", font=fonte(28), fill=(0, 90, 160))
+                dr.text((700, y + 72), f"{espera_a} min", font=fonte(42), fill=cor(espera_a))
+                dr.text((700, y + 118), f"saindo de {nome_a}", font=fonte(26), fill=(0, 90, 160))
         else:
-            dr.text((70, y + 92), "sem informação agora", font=fonte(44), fill=LARANJA)
-        y += 210
+            dr.text((70, y + 74), "sem informação agora", font=fonte(40), fill=LARANJA)
+        y += 168
     rodape(dr, f"Atualizado em {agora().strftime('%d/%m/%Y às %Hh%M')} • Fonte: AcquaVias • 0800 080 0038")
     salvar(im, "balsas.jpg")
     return True
