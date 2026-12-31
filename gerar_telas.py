@@ -168,7 +168,14 @@ def gerar_balsas():
     import xml.etree.ElementTree as ET
 
     url = "https://api.acquavias.com.br/portal/commons-wsapi/priv/reservation/ferry-crossings"
-    raiz = ET.fromstring(baixar(url))
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept": "application/xml,text/xml,*/*",
+        "Referer": "https://www.acquavias.com.br/",
+        "Origin": "https://www.acquavias.com.br",
+    })
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raiz = ET.fromstring(r.read())
     travessias = {}
     for item in raiz:
         d = {c.tag: (c.text or "").strip() for c in item}
